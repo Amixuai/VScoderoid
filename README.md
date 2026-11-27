@@ -8,9 +8,9 @@ debugger UI, Open VSX) shown in an Android WebView. No Termux, no manual downloa
 1. Create a GitHub repo and upload everything in this folder (keep the `.github` folder).
 2. Open **Actions → Build APK → Run workflow** (it also runs on every push).
 3. When it is green, download the artifact `Vscoderoid-debug-apk`, unzip, install the APK.
-4. If it is red, send the failing step's log text back.
+4. If it is red, send the failing step's log text back. If the app itself shows an error, tap "Share log" and send that.
 
-The workflow downloads the ARM64 `proot` + loader + `libtalloc` from the Termux package repository and
+The workflow downloads the ARM64 `proot` + loader + `libtalloc` + `libandroid-shmem` from the Termux package repository and
 bundles them in the APK as native libraries (Android 10+ only allows running binaries from there).
 
 ## First run (automatic)

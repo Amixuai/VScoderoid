@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private lateinit var titleView: TextView
     private lateinit var detailView: TextView
     private lateinit var actionBtn: Button
+    private lateinit var logBtn: Button
     private lateinit var keyBar: HorizontalScrollView
 
     private var ctrl = false
@@ -160,6 +161,7 @@ class MainActivity : Activity() {
         keyBar.visibility = View.GONE
         titleView.text = title
         detailView.text = detail
+        logBtn.visibility = if (IdeState.phase == IdeState.Phase.ERROR) View.VISIBLE else View.GONE
         if (btn == null) actionBtn.visibility = View.GONE
         else {
             actionBtn.visibility = View.VISIBLE
@@ -185,9 +187,25 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(12))
         }
         actionBtn = Button(context).apply { visibility = View.GONE }
+        logBtn = Button(context).apply {
+            text = "Share log"; visibility = View.GONE
+            setOnClickListener { shareLog() }
+        }
         addView(titleView, LinearLayout.LayoutParams(-1, -2))
         addView(detailView, LinearLayout.LayoutParams(-1, -2))
         addView(actionBtn, LinearLayout.LayoutParams(-2, -2))
+        addView(logBtn, LinearLayout.LayoutParams(-2, -2))
+    }
+
+    private fun shareLog() {
+        val text = try {
+            Env.logFile(this).readLines().takeLast(150).joinToString("\n")
+        } catch (e: Exception) { "No log available" }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(send, "Share log"))
     }
 
     private fun buildWebView(main: Boolean): WebView = WebView(this).apply {

@@ -68,7 +68,7 @@ object Proot {
             clear()
             put("PROOT_LOADER", "$nd/libproot-loader.so")
             put("PROOT_TMP_DIR", Env.tmp(c).absolutePath)
-            put("LD_LIBRARY_PATH", Env.libDir(c).absolutePath)
+            put("LD_LIBRARY_PATH", Env.libDir(c).absolutePath + ":" + nd)
         }
         pb.redirectErrorStream(true)
         return pb
