@@ -26,6 +26,8 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.content.res.ColorStateList
 import android.widget.TextView
 import java.net.URLEncoder
 
@@ -41,6 +43,8 @@ class MainActivity : Activity() {
     private lateinit var detailView: TextView
     private lateinit var actionBtn: Button
     private lateinit var logBtn: Button
+    private lateinit var bar: ProgressBar
+    private lateinit var barText: TextView
     private lateinit var keyBar: HorizontalScrollView
 
     private var ctrl = false
@@ -162,6 +166,15 @@ class MainActivity : Activity() {
         titleView.text = title
         detailView.text = detail
         logBtn.visibility = if (IdeState.phase == IdeState.Phase.ERROR) View.VISIBLE else View.GONE
+        val prog = IdeState.progress
+        if (prog == IdeState.HIDDEN || IdeState.phase == IdeState.Phase.ERROR) {
+            bar.visibility = View.GONE; barText.visibility = View.GONE
+        } else {
+            bar.visibility = View.VISIBLE; barText.visibility = View.VISIBLE
+            if (prog == IdeState.INDET) bar.isIndeterminate = true
+            else { bar.isIndeterminate = false; bar.progress = prog }
+            barText.text = IdeState.progressLabel
+        }
         if (btn == null) actionBtn.visibility = View.GONE
         else {
             actionBtn.visibility = View.VISIBLE
@@ -186,6 +199,15 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#BBBBBB")); textSize = 13f; typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(12))
         }
+        barText = TextView(context).apply {
+            setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(8)); visibility = View.GONE
+        }
+        bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; visibility = View.GONE
+            progressTintList = ColorStateList.valueOf(ACCENT)
+            indeterminateTintList = ColorStateList.valueOf(ACCENT)
+        }
         actionBtn = Button(context).apply { visibility = View.GONE }
         logBtn = Button(context).apply {
             text = "Share log"; visibility = View.GONE
@@ -193,6 +215,8 @@ class MainActivity : Activity() {
         }
         addView(titleView, LinearLayout.LayoutParams(-1, -2))
         addView(detailView, LinearLayout.LayoutParams(-1, -2))
+        addView(bar, LinearLayout.LayoutParams(-1, dp(10)))
+        addView(barText, LinearLayout.LayoutParams(-1, -2))
         addView(actionBtn, LinearLayout.LayoutParams(-2, -2))
         addView(logBtn, LinearLayout.LayoutParams(-2, -2))
     }

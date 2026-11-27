@@ -8,9 +8,15 @@ import java.io.File
 object Env {
     const val PORT = 8080
 
-    // Official Debian 13 (trixie) ARM64 root filesystem published by the Debian project (debuerreotype).
-    const val ROOTFS_URL =
-        "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/dist-arm64v8/trixie/rootfs.tar.xz"
+    // Official Debian 13 (trixie) ARM64 root filesystem built by the Debian project (debuerreotype).
+    // The repository layout changed over time, so several known locations are tried in order.
+    private const val DEB = "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/dist-arm64v8/trixie"
+    val ROOTFS_URLS = listOf(
+        "$DEB/slim/oci/blobs/rootfs.tar.gz",
+        "$DEB/oci/blobs/rootfs.tar.gz",
+        "$DEB/slim/rootfs.tar.xz",
+        "$DEB/rootfs.tar.xz"
+    )
 
     fun rootfs(c: Context) = File(c.filesDir, "rootfs")
     fun tmp(c: Context) = File(c.filesDir, "tmp").apply { mkdirs() }

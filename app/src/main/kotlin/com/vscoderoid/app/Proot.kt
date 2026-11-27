@@ -59,6 +59,8 @@ object Proot {
             // /workspace lives on shared storage: no symlinks, no exec bit. Keep build output elsewhere.
             "CARGO_TARGET_DIR=/root/.cargo-target",
             "npm_config_bin_links=false",
+            // Android denies os.networkInterfaces() to apps; the shim returns loopback instead of throwing.
+            "NODE_OPTIONS=--require=/opt/vscoderoid/node-shim.js",
             "DEBIAN_FRONTEND=noninteractive",
             "/bin/bash", "-lc", shellCmd
         )

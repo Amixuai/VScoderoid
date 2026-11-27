@@ -15,7 +15,7 @@ bundles them in the APK as native libraries (Android 10+ only allows running bin
 
 ## First run (automatic)
 1. Allow "all files access" (projects live in `/storage/emulated/0/.Vscoderoid`, `.nomedia` inside).
-2. The app downloads the official Debian 13 ARM64 rootfs and unpacks it.
+2. The app downloads the official Debian 13 ARM64 rootfs (progress bar with MB, MB/s and time left) and unpacks it (second progress bar).
 3. Core stage: git, ssh, GCC/G++, GDB, CMake, Ninja, Make, Python (+pip, venv), Node.js (official ARM64 build),
    ripgrep, fd, sqlite, curl, rsync, zip… and code-server.
 4. The editor opens. Stage 2 keeps installing in the background (notification shows it): Clang/LLDB/clangd,

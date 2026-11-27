@@ -8,11 +8,19 @@ import java.util.concurrent.CopyOnWriteArrayList
 object IdeState {
     enum class Phase { IDLE, SETUP, STARTING, READY, ERROR }
 
+    const val HIDDEN = -2
+    const val INDET = -1
+
     @Volatile var phase = Phase.IDLE
         private set
     @Volatile var message = ""
         private set
     @Volatile var detail = ""
+        private set
+    /** HIDDEN = no bar, INDET = unknown length, 0..100 = percent */
+    @Volatile var progress = HIDDEN
+        private set
+    @Volatile var progressLabel = ""
         private set
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
@@ -20,11 +28,14 @@ object IdeState {
 
     fun set(p: Phase, msg: String = message, det: String = "") {
         phase = p; message = msg; detail = det
+        progress = HIDDEN; progressLabel = ""
         fire()
     }
 
-    fun setDetail(det: String) {
-        detail = det
+    fun setDetail(det: String) { detail = det; fire() }
+
+    fun setProgress(pct: Int, label: String) {
+        progress = pct; progressLabel = label
         fire()
     }
 

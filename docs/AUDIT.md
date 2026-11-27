@@ -9,7 +9,7 @@ architecture. NOT YET = possible later, not in this build.
 | 2 | Kotlin | INCLUDED (app code) |
 | 3 | Termux | NOT USED. Replaced by bundled PRoot; user installs nothing |
 | 4 | PRoot | INCLUDED (ARM64 build bundled as native lib at CI time) |
-| 5 | PRoot-Distro | VIA own installer (official Debian rootfs, SHA-256 checked when the checksum file is reachable) |
+| 5 | PRoot-Distro | VIA own installer (official Debian rootfs from the Debian project repo; gzip integrity only, no separate checksum; Node.js archive is SHA-256 verified) |
 | 6-9 | Debian 13 ARM64, APT, DPKG, Bash | INCLUDED |
 | 10 | Termux:X11 | NOT USED (no X server in this build) |
 | 11 | SurfaceView | NOT USED (WebView renders the UI). TextureView: NOT USED |

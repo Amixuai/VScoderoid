@@ -3,6 +3,7 @@ package com.vscoderoid.app
 import android.content.Context
 import android.system.Os
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
@@ -29,10 +30,9 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
     fun ensureRootfs() {
         if (isReady()) { installScripts(); return }
 
-        val tarball = File(c.filesDir, "rootfs.tar.xz")
+        val tarball = File(c.filesDir, "rootfs.tar.download")
         IdeState.set(IdeState.Phase.SETUP, "Downloading Debian 13 (ARM64)")
-        download(Env.ROOTFS_URL, tarball)
-        verify(tarball)
+        Downloader.download(Env.ROOTFS_URLS, tarball, "Debian 13 base system", log)
 
         IdeState.set(IdeState.Phase.SETUP, "Unpacking Debian")
         deleteTree(root)
@@ -45,77 +45,72 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
         log("Debian rootfs ready")
     }
 
-    // ---------------------------------------------------------------- download / verify
-
-    private fun download(url: String, dest: File) {
-        var last: Exception? = null
-        repeat(3) {
-            try {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 20_000
-                conn.readTimeout = 30_000
-                conn.instanceFollowRedirects = true
-                val total = conn.contentLengthLong
-                conn.inputStream.use { ins ->
-                    FileOutputStream(dest).use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = 0L
-                        var lastShown = 0L
-                        while (true) {
-                            val n = ins.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            if (done - lastShown > 1_000_000) {
-                                lastShown = done
-                                val mb = done / 1_000_000
-                                IdeState.setDetail(if (total > 0) "$mb / ${total / 1_000_000} MB" else "$mb MB")
-                            }
-                        }
-                    }
+    /** Downloads Node.js and code-server with progress so the install script does not have to. Best effort. */
+    fun prefetchToolArchives() {
+        val dl = File(root, "opt/vscoderoid/dl").apply { mkdirs() }
+        try {
+            val node = File(dl, "node.tar.xz")
+            if (!node.exists()) {
+                IdeState.set(IdeState.Phase.SETUP, "Downloading Node.js")
+                val base = "https://nodejs.org/dist/latest-v22.x"
+                val line = Downloader.httpText("$base/SHASUMS256.txt").lines()
+                    .firstOrNull { it.trim().endsWith("linux-arm64.tar.xz") }
+                    ?: throw IOException("Node.js ARM64 archive not listed")
+                val parts = line.trim().split(Regex("\\s+"))
+                val tmp = File(dl, "node.tar.xz.part")
+                Downloader.download(listOf("$base/${parts[1]}"), tmp, "Node.js", log)
+                val md = MessageDigest.getInstance("SHA-256")
+                FileInputStream(tmp).use { ins ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
                 }
-                return
-            } catch (e: Exception) {
-                last = e
-                log("Download attempt failed: ${e.message}")
-                Thread.sleep(3000)
+                val actual = md.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(parts[0], ignoreCase = true)) { tmp.delete(); throw IOException("Node.js checksum mismatch") }
+                tmp.renameTo(node)
             }
+        } catch (e: Exception) {
+            log("Node.js prefetch failed (${e.message}); the install script will try again itself")
         }
-        throw IOException("Could not download $url (${last?.message}). Check internet and retry.")
-    }
-
-    private fun verify(f: File) {
-        val expected = try {
-            val conn = URL(Env.ROOTFS_URL + ".sha256").openConnection() as HttpURLConnection
-            conn.connectTimeout = 15_000; conn.readTimeout = 15_000
-            conn.inputStream.bufferedReader().readText().trim().split(Regex("\\s+")).firstOrNull()
-        } catch (e: Exception) { null }
-
-        if (expected.isNullOrEmpty()) {
-            log("WARNING: SHA-256 file for the rootfs could not be fetched; continuing without checksum verification")
-            return
+        try {
+            val cs = File(dl, "code-server.tar.gz")
+            if (!cs.exists()) {
+                IdeState.set(IdeState.Phase.SETUP, "Downloading code-server (VS Code)")
+                val loc = Downloader.redirectTarget("https://github.com/coder/code-server/releases/latest")
+                    ?: throw IOException("could not find latest code-server version")
+                val tag = loc.substringAfterLast("/")            // e.g. v4.96.4
+                val ver = tag.removePrefix("v")
+                val url = "https://github.com/coder/code-server/releases/download/$tag/code-server-$ver-linux-arm64.tar.gz"
+                val tmp = File(dl, "code-server.tar.gz.part")
+                Downloader.download(listOf(url), tmp, "code-server $ver", log)
+                tmp.renameTo(cs)
+            }
+        } catch (e: Exception) {
+            log("code-server prefetch failed (${e.message}); the install script will try again itself")
         }
-        val md = MessageDigest.getInstance("SHA-256")
-        FileInputStream(f).use { ins ->
-            val buf = ByteArray(64 * 1024)
-            while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
-        }
-        val actual = md.digest().joinToString("") { "%02x".format(it) }
-        if (!actual.equals(expected, ignoreCase = true)) {
-            f.delete()
-            throw IOException("Rootfs checksum mismatch; download deleted. Retry.")
-        }
-        log("Rootfs SHA-256 verified")
     }
 
     // ---------------------------------------------------------------- extract
 
+    private fun openTar(counter: CountingStream): java.io.InputStream {
+        val bin = BufferedInputStream(counter, 1 shl 16)
+        bin.mark(8)
+        val magic = ByteArray(2)
+        val n = bin.read(magic)
+        bin.reset()
+        return if (n == 2 && magic[0] == 0x1f.toByte() && magic[1] == 0x8b.toByte())
+            GzipCompressorInputStream(bin)
+        else XZCompressorInputStream(bin)
+    }
+
     private fun extract(tarball: File, dest: File) {
         val rootPath = dest.toPath().toAbsolutePath().normalize()
+        val total = tarball.length().coerceAtLeast(1)
+        val counter = CountingStream(FileInputStream(tarball))
+        val t0 = System.nanoTime()
+        var lastPub = 0L
         var count = 0
-        TarArchiveInputStream(
-            XZCompressorInputStream(BufferedInputStream(FileInputStream(tarball), 1 shl 16))
-        ).use { tar ->
+        IdeState.setProgress(0, "Unpacking Debian\nStarting…")
+        TarArchiveInputStream(openTar(counter)).use { tar ->
             while (true) {
                 val e = tar.nextTarEntry ?: break
                 val name = e.name.removePrefix("./").trimStart('/')
@@ -151,9 +146,19 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
                     else -> { /* devices, fifos: skipped */ }
                 }
                 count++
-                if (count % 500 == 0) IdeState.setDetail("$count files")
+                val now = System.nanoTime()
+                if (now - lastPub > 400_000_000L) {
+                    lastPub = now
+                    val done = counter.count
+                    val pct = (done * 100 / total).toInt().coerceIn(0, 99)
+                    val rate = done / ((now - t0) / 1e9)
+                    val left = if (rate > 1024) ((total - done) / rate).toLong() else -1L
+                    val etaTxt = if (left >= 0) " · ~${Downloader.eta(left)} left" else ""
+                    IdeState.setProgress(pct, "Unpacking Debian\n$pct% · $count files$etaTxt")
+                }
             }
         }
+        IdeState.setProgress(100, "Unpacking Debian\n100% · $count files")
         log("Extracted $count entries")
     }
 

@@ -71,13 +71,16 @@ class IdeService : Service() {
             log("Workspace OK at ${Env.workspace()}; file watcher events: ${Workspace.watcherWorks()}")
 
             acquireWake()
-            RootfsInstaller(c, this::log).ensureRootfs()
+            val installer = RootfsInstaller(c, this::log)
+            installer.ensureRootfs()
             Proot.prepare(c)
+            if (!Env.marker(c, "core.done").exists()) installer.prefetchToolArchives()
 
             if (!Env.marker(c, "core.done").exists()) {
                 IdeState.set(IdeState.Phase.SETUP, "Installing development tools (first run only)")
                 setNotif("Installing development tools…")
-                val rc = Proot.runScript(c, "core.sh", this::log)
+                resetSteps()
+                val rc = Proot.runScript(c, "core.sh") { handleScriptLine(it, false) }
                 if (rc != 0 || !Env.marker(c, "core.done").exists()) {
                     throw IOException("Core setup failed (exit $rc). Last log lines are shown above; full log: ${Env.logFile(c)}")
                 }
@@ -95,7 +98,8 @@ class IdeService : Service() {
             if (!Env.marker(c, "stage2.done").exists() && !stopping) {
                 acquireWake()
                 setNotif("Installing compilers, debuggers and extensions…")
-                val rc = Proot.runScript(c, "stage2.sh", this::log)
+                resetSteps()
+                val rc = Proot.runScript(c, "stage2.sh") { handleScriptLine(it, true) }
                 log("stage2 finished with exit $rc")
                 releaseWake()
                 setNotif("Editor running")
@@ -160,6 +164,50 @@ class IdeService : Service() {
         stopSelf()
     }
 
+    // ------------------------------------------------------------------ script progress
+
+    private var stepStart = 0
+    private var stepEnd = 100
+    private var stepLabel = ""
+    private var lastNotify = 0L
+
+    private fun resetSteps() { stepStart = 0; stepEnd = 100; stepLabel = "" }
+
+    /** Scripts print "##STEP <from> <to> <label>"; apt prints dlstatus:/pmstatus: lines (APT::Status-Fd). */
+    private fun handleScriptLine(line: String, background: Boolean) {
+        when {
+            line.startsWith("##STEP ") -> {
+                val p = line.split(" ", limit = 4)
+                if (p.size < 4) return
+                stepStart = p[1].toIntOrNull() ?: stepStart
+                stepEnd = p[2].toIntOrNull() ?: stepEnd
+                stepLabel = p[3]
+                log("[step] $stepLabel")
+                publish(stepStart, stepLabel, background)
+            }
+            line.startsWith("dlstatus:") || line.startsWith("pmstatus:") -> {
+                val f = line.split(":")
+                val pct = f.getOrNull(2)?.toDoubleOrNull() ?: return
+                val download = line.startsWith("dlstatus:")
+                val inner = if (download) pct / 200.0 else 0.5 + pct / 200.0
+                val overall = stepStart + ((stepEnd - stepStart) * inner).toInt()
+                val what = if (download) "downloading packages" else "installing packages"
+                publish(overall, "$stepLabel – $what", background)
+            }
+            else -> log(line)
+        }
+    }
+
+    private fun publish(pct: Int, label: String, background: Boolean) {
+        val p = pct.coerceIn(0, 100)
+        if (!background) {
+            IdeState.setProgress(p, "$label\n$p%")
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastNotify > 1000) { lastNotify = now; setNotif(label, p) }
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun log(line: String) {
@@ -184,7 +232,7 @@ class IdeService : Service() {
         wake = null
     }
 
-    private fun buildNotif(text: String): Notification {
+    private fun buildNotif(text: String, pct: Int = -1): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("ide", "Vscoderoid", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -197,6 +245,7 @@ class IdeService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            .apply { if (pct >= 0) setProgress(100, pct, false) }
             .addAction(
                 Notification.Action.Builder(
                     android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
@@ -212,7 +261,7 @@ class IdeService : Service() {
         else startForeground(NOTIF_ID, n)
     }
 
-    private fun setNotif(text: String) {
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotif(text))
+    private fun setNotif(text: String, pct: Int = -1) {
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotif(text, pct))
     }
 }

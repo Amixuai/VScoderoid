@@ -6,11 +6,15 @@ export DEBIAN_FRONTEND=noninteractive
 M=/var/lib/vscoderoid
 mkdir -p "$M"
 pending=0
+TOTAL=30
+idx=0
 
 say() { echo "[stage2] $*"; }
 
 step() {  # step <name> <command...>
   local name=$1; shift
+  idx=$((idx + 1))
+  echo "##STEP $(( (idx - 1) * 100 / TOTAL )) $(( idx * 100 / TOTAL )) Installing $name"
   [ -e "$M/$name.done" ] && return 0
   local fails=0; [ -e "$M/$name.fail" ] && fails=$(cat "$M/$name.fail")
   if [ "$fails" -ge 2 ]; then say "skip $name (failed twice)"; return 0; fi
@@ -19,7 +23,7 @@ step() {  # step <name> <command...>
   else echo $((fails + 1)) > "$M/$name.fail"; say "$name FAILED"; pending=1; fi
 }
 
-apt_in() { apt-get install -y --no-install-recommends "$@"; }
+apt_in() { apt-get -o APT::Status-Fd=3 install -y --no-install-recommends "$@" 3>&1; }
 apt-get update >/dev/null 2>&1 || true
 
 step llvm   apt_in clang clangd lldb lld llvm
