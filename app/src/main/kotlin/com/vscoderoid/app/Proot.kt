@@ -16,6 +16,21 @@ object Proot {
         Os.symlink(File(nativeDir(c), "libtalloc.so").absolutePath, link.absolutePath)
         writeFakeProc(c)
         for (d in listOf("sdcard", "storage")) File(Env.rootfs(c), d).mkdirs()
+
+        // Open Folder starts in the home directory when no folder is open: make the public folders visible there.
+        for (name in listOf("workspace", "sdcard")) {
+            val l = File(Env.rootfs(c), "root/$name")
+            if (!Files.isSymbolicLink(l.toPath()) && !l.exists()) {
+                l.parentFile?.mkdirs()
+                Os.symlink("/$name", l.absolutePath)
+            }
+        }
+
+        // `vscoderoid-info` shows real storage / memory numbers from inside the terminal
+        val info = File(Env.rootfs(c), "usr/local/bin/vscoderoid-info")
+        info.parentFile?.mkdirs()
+        info.writeText(c.assets.open("scripts/info.sh").bufferedReader().readText().replace("\r\n", "\n"))
+        Os.chmod(info.path, 0x1ED)
     }
 
     private fun writeFakeProc(c: Context) {

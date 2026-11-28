@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
@@ -21,6 +20,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -31,7 +31,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.content.res.ColorStateList
 import android.widget.TextView
-import android.widget.Toast
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -184,43 +183,6 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    // ------------------------------------------------------------------ Android folder picker
-
-    private fun pickFolder() {
-        try {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 3)
-        } catch (e: Exception) {
-            Toast.makeText(this, "No Android folder picker available", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 3 || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        val path = guestPathFor(uri)
-        if (path == null) {
-            Toast.makeText(this, "Only folders on phone storage or SD card can be opened", Toast.LENGTH_LONG).show()
-            return
-        }
-        prefs().edit().putString("folder", path).apply()
-        web.loadUrl(folderUrl(path))
-    }
-
-    /** content://...externalstorage.../tree/primary:Documents/app  ->  /sdcard/Documents/app inside Debian. */
-    private fun guestPathFor(uri: Uri): String? {
-        if (uri.authority != "com.android.externalstorage.documents") return null
-        val id = DocumentsContract.getTreeDocumentId(uri)
-        val i = id.indexOf(':')
-        if (i < 0) return null
-        val vol = id.substring(0, i)
-        val rel = id.substring(i + 1).trim('/')
-        val base = if (vol == "primary") "/sdcard" else "/storage/$vol"
-        return if (rel.isEmpty()) base else "$base/$rel"
-    }
-
-
     private fun askStorage() {
         if (Build.VERSION.SDK_INT >= 30) {
             startActivity(
@@ -325,6 +287,13 @@ class MainActivity : Activity() {
                 }
             }
 
+            /** Never leave the user on a browser error page while the local server restarts: retry quietly. */
+            override fun onReceivedError(v: WebView, req: WebResourceRequest, err: WebResourceError) {
+                if (req.isForMainFrame && req.url.host == "127.0.0.1" && IdeState.phase == IdeState.Phase.READY) {
+                    v.postDelayed({ if (IdeState.phase == IdeState.Phase.READY) v.reload() }, 1500)
+                }
+            }
+
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 val h = r.url.host
                 if (h == "127.0.0.1" || h == "localhost") return false
@@ -360,7 +329,6 @@ class MainActivity : Activity() {
             row.addView(this, LinearLayout.LayoutParams(-2, dp(44)))
         }
 
-        key("Folder") { pickFolder() }
         key("Esc") { sendKey(KeyEvent.KEYCODE_ESCAPE) }
         key("Tab") { sendKey(KeyEvent.KEYCODE_TAB) }
         ctrlBtn = key("Ctrl") { ctrl = !ctrl; refreshMods() }

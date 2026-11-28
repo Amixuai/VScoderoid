@@ -11,15 +11,21 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.SecureRandom
 
 /**
- * Foreground service that prepares Debian (first run), starts code-server inside proot,
- * then runs the optional heavy toolchain install in the background.
+ * Foreground service that prepares Debian (first run), starts code-server inside proot and keeps it alive.
+ * Compilers, SDKs, libraries and extensions are never installed here: the user installs them.
  */
 class IdeService : Service() {
 
@@ -52,6 +58,9 @@ class IdeService : Service() {
 
     override fun onDestroy() {
         stopping = true
+        if (Build.VERSION.SDK_INT >= 29) {
+            thermalListener?.let { getSystemService(PowerManager::class.java).removeThermalStatusListener(it) }
+        }
         server?.destroy()
         releaseWake()
         super.onDestroy()
@@ -61,6 +70,8 @@ class IdeService : Service() {
 
     private fun runAll() {
         val c = applicationContext
+        val setupStart = SystemClock.elapsedRealtime()
+        val firstRun = !Env.marker(c, "core.done").exists()
         try {
             IdeState.set(IdeState.Phase.SETUP, "Preparing workspace")
             val logf = Env.logFile(c)
@@ -77,8 +88,8 @@ class IdeService : Service() {
             if (!Env.marker(c, "core.done").exists()) installer.prefetchToolArchives()
 
             if (!Env.marker(c, "core.done").exists()) {
-                IdeState.set(IdeState.Phase.SETUP, "Installing development tools (first run only)")
-                setNotif("Installing development tools…")
+                IdeState.set(IdeState.Phase.SETUP, "Setting up the environment (first run only)")
+                setNotif("Setting up the environment…")
                 resetSteps()
                 val rc = Proot.runScript(c, "core.sh") { handleScriptLine(it, false) }
                 if (rc != 0 || !Env.marker(c, "core.done").exists()) {
@@ -87,30 +98,24 @@ class IdeService : Service() {
             }
             releaseWake()
             if (stopping) return
+            if (firstRun) writeMetric("first_setup_seconds", ((SystemClock.elapsedRealtime() - setupStart) / 1000).toString())
 
             writeConfig()
             IdeState.set(IdeState.Phase.STARTING, "Starting editor")
             setNotif("Editor running")
+            val serverStart = SystemClock.elapsedRealtime()
             startServer()
             if (!waitHealthy()) throw IOException("Editor did not start. See log.")
+            writeMetric("editor_startup_seconds", ((SystemClock.elapsedRealtime() - serverStart) / 1000).toString())
             IdeState.set(IdeState.Phase.READY, "")
+            watchThermal()
+            measureStorageOnce()
 
             if (!Env.marker(c, "ext-cleanup.done").exists() && !stopping) {
                 Proot.runScript(c, "cleanup-ext.sh") { log(it) }
             }
 
-            if (!Env.marker(c, "stage2.done").exists() && !stopping) {
-                acquireWake()
-                setNotif("Installing compilers, debuggers and extensions…")
-                resetSteps()
-                val rc = Proot.runScript(c, "stage2.sh") { handleScriptLine(it, true) }
-                log("stage2 finished with exit $rc")
-                releaseWake()
-                setNotif("Editor running")
-            }
-
-            server?.waitFor()
-            if (!stopping) IdeState.set(IdeState.Phase.ERROR, "Editor stopped unexpectedly", lastLogLines())
+            superviseServer()
         } catch (e: InterruptedException) {
             // stopping
         } catch (e: Exception) {
@@ -140,6 +145,76 @@ class IdeService : Service() {
         server = p
         Thread {
             try { p.inputStream.bufferedReader().forEachLine { log("[code-server] $it") } } catch (e: Exception) { }
+        }.start()
+    }
+
+    /** Keeps the editor server alive. If it dies it is restarted and the WebView reconnects by itself. */
+    private fun superviseServer() {
+        var failures = 0
+        while (!stopping) {
+            val started = SystemClock.elapsedRealtime()
+            server?.waitFor()
+            if (stopping) return
+            if (SystemClock.elapsedRealtime() - started > 120_000) failures = 0
+            failures++
+            if (failures > 5) {
+                IdeState.set(IdeState.Phase.ERROR, "Editor keeps stopping", lastLogLines())
+                return
+            }
+            log("code-server exited; restarting (attempt $failures)")
+            IdeState.set(IdeState.Phase.STARTING, "Restarting editor")
+            Thread.sleep(1000L * failures)
+            startServer()
+            if (!waitHealthy()) { server?.destroy(); continue }
+            IdeState.set(IdeState.Phase.READY, "") // MainActivity reloads the page when READY returns
+        }
+    }
+
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+
+    /** Detects thermal throttling (Android 10+): logs it and tells the user in the notification. */
+    private fun watchThermal() {
+        if (Build.VERSION.SDK_INT < 29 || thermalListener != null) return
+        val pm = getSystemService(PowerManager::class.java)
+        val l = PowerManager.OnThermalStatusChangedListener { status ->
+            log("thermal status: $status")
+            writeMetric("thermal_status_last", status.toString())
+            if (status >= PowerManager.THERMAL_STATUS_SEVERE) {
+                setNotif("Phone is hot (thermal level $status): Android may slow builds down")
+            } else if (IdeState.phase == IdeState.Phase.READY) {
+                setNotif("Editor running")
+            }
+        }
+        thermalListener = l
+        pm.addThermalStatusListener(l)
+    }
+
+    @Synchronized
+    private fun writeMetric(key: String, value: String) {
+        try {
+            val f = File(Env.rootfs(applicationContext), "var/lib/vscoderoid/metrics.txt")
+            f.parentFile?.mkdirs()
+            val lines = if (f.exists()) f.readLines().filterNot { it.startsWith("$key=") } else emptyList()
+            f.writeText((lines + "$key=$value").joinToString("\n") + "\n")
+        } catch (e: Exception) { }
+    }
+
+    /** Records APK size and Linux environment size once (read them with `vscoderoid-info`). */
+    private fun measureStorageOnce() {
+        Thread {
+            try {
+                writeMetric("apk_bytes", File(applicationInfo.sourceDir).length().toString())
+                val f = File(Env.rootfs(applicationContext), "var/lib/vscoderoid/metrics.txt")
+                if (f.exists() && f.readText().contains("rootfs_bytes=")) return@Thread
+                var total = 0L
+                Files.walkFileTree(Env.rootfs(applicationContext).toPath(), object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        total += attrs.size(); return FileVisitResult.CONTINUE
+                    }
+                    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
+                })
+                writeMetric("rootfs_bytes", total.toString())
+            } catch (e: Exception) { }
         }.start()
     }
 
