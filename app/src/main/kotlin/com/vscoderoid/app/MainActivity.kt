@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
@@ -18,6 +19,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -29,6 +31,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.content.res.ColorStateList
 import android.widget.TextView
+import android.widget.Toast
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
 
 class MainActivity : Activity() {
@@ -142,11 +147,79 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun prefs() = getSharedPreferences("ide", MODE_PRIVATE)
+
+    private fun folderUrl(path: String) = "http://127.0.0.1:${Env.PORT}/?folder=" + URLEncoder.encode(path, "UTF-8")
+
+    /** Logs in from Kotlin (so the first page load already opens the right folder), falls back to a form POST. */
     private fun loginAndLoad() {
         val pw = Env.passwordFile(this).readText().trim()
         val body = "password=" + URLEncoder.encode(pw, "UTF-8")
-        web.postUrl("http://127.0.0.1:${Env.PORT}/login", body.toByteArray())
+        val target = folderUrl(prefs().getString("folder", "/workspace") ?: "/workspace")
+        Thread {
+            var ok = false
+            try {
+                val conn = URL("http://127.0.0.1:${Env.PORT}/login").openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = false
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.connectTimeout = 5000
+                conn.readTimeout = 10000
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                conn.outputStream.use { it.write(body.toByteArray()) }
+                val cookies = conn.headerFields.entries
+                    .filter { it.key != null && it.key.equals("Set-Cookie", ignoreCase = true) }
+                    .flatMap { it.value }
+                if (conn.responseCode in 300..399 && cookies.isNotEmpty()) {
+                    val cm = CookieManager.getInstance()
+                    cookies.forEach { cm.setCookie("http://127.0.0.1:${Env.PORT}", it) }
+                    cm.flush()
+                    ok = true
+                }
+            } catch (e: Exception) { }
+            runOnUiThread {
+                if (ok) web.loadUrl(target)
+                else web.postUrl("http://127.0.0.1:${Env.PORT}/login", body.toByteArray())
+            }
+        }.start()
     }
+
+    // ------------------------------------------------------------------ Android folder picker
+
+    private fun pickFolder() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 3)
+        } catch (e: Exception) {
+            Toast.makeText(this, "No Android folder picker available", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 3 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val path = guestPathFor(uri)
+        if (path == null) {
+            Toast.makeText(this, "Only folders on phone storage or SD card can be opened", Toast.LENGTH_LONG).show()
+            return
+        }
+        prefs().edit().putString("folder", path).apply()
+        web.loadUrl(folderUrl(path))
+    }
+
+    /** content://...externalstorage.../tree/primary:Documents/app  ->  /sdcard/Documents/app inside Debian. */
+    private fun guestPathFor(uri: Uri): String? {
+        if (uri.authority != "com.android.externalstorage.documents") return null
+        val id = DocumentsContract.getTreeDocumentId(uri)
+        val i = id.indexOf(':')
+        if (i < 0) return null
+        val vol = id.substring(0, i)
+        val rel = id.substring(i + 1).trim('/')
+        val base = if (vol == "primary") "/sdcard" else "/storage/$vol"
+        return if (rel.isEmpty()) base else "$base/$rel"
+    }
+
 
     private fun askStorage() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -243,6 +316,15 @@ class MainActivity : Activity() {
             settings.javaScriptCanOpenWindowsAutomatically = true
         }
         webViewClient = object : WebViewClient() {
+            override fun doUpdateVisitedHistory(v: WebView, url: String?, isReload: Boolean) {
+                val u = url?.let { Uri.parse(it) } ?: return
+                if (u.host == "127.0.0.1") {
+                    u.getQueryParameter("folder")?.takeIf { it.startsWith("/") }?.let {
+                        prefs().edit().putString("folder", it).apply()
+                    }
+                }
+            }
+
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 val h = r.url.host
                 if (h == "127.0.0.1" || h == "localhost") return false
@@ -278,6 +360,7 @@ class MainActivity : Activity() {
             row.addView(this, LinearLayout.LayoutParams(-2, dp(44)))
         }
 
+        key("Folder") { pickFolder() }
         key("Esc") { sendKey(KeyEvent.KEYCODE_ESCAPE) }
         key("Tab") { sendKey(KeyEvent.KEYCODE_TAB) }
         ctrlBtn = key("Ctrl") { ctrl = !ctrl; refreshMods() }

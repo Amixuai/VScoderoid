@@ -1,12 +1,12 @@
 #!/bin/bash
-# Second stage: compilers, debuggers, language runtimes and extensions.
+# Second stage: compilers, debuggers and language runtimes (no extensions).
 # Runs in the background while the editor is already usable. Each step is resumable.
 set -u
 export DEBIAN_FRONTEND=noninteractive
 M=/var/lib/vscoderoid
 mkdir -p "$M"
 pending=0
-TOTAL=30
+TOTAL=11
 idx=0
 
 say() { echo "[stage2] $*"; }
@@ -55,19 +55,7 @@ dotnet_install() {
 }
 step dotnet dotnet_install   # best effort: .NET under proot is not guaranteed to run
 
-# ---- extensions from Open VSX ------------------------------------------------------------------
-ext() { code-server --install-extension "$1"; }
-for id in \
-  ms-python.python ms-python.debugpy ms-pyright.pyright \
-  llvm-vs-code-extensions.vscode-clangd vadimcn.vscode-lldb ms-vscode.cmake-tools \
-  rust-lang.rust-analyzer golang.go \
-  redhat.java vscjava.vscode-java-debug vscjava.vscode-maven vscjava.vscode-gradle \
-  fwcd.kotlin muhammad-sammy.csharp \
-  bmewburn.vscode-intelephense-client Shopify.ruby-lsp \
-  esbenp.prettier-vscode dbaeumer.vscode-eslint ritwickdey.liveserver
-do
-  step "ext-$id" ext "$id"
-done
+# Extensions are never installed automatically: the user installs what they want from the Extensions view.
 
 if [ "$pending" -eq 0 ]; then touch "$M/stage2.done"; say "stage 2 complete"
 else say "stage 2 finished with retryable failures; will retry on next start"; fi

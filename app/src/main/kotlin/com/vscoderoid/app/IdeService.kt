@@ -95,6 +95,10 @@ class IdeService : Service() {
             if (!waitHealthy()) throw IOException("Editor did not start. See log.")
             IdeState.set(IdeState.Phase.READY, "")
 
+            if (!Env.marker(c, "ext-cleanup.done").exists() && !stopping) {
+                Proot.runScript(c, "cleanup-ext.sh") { log(it) }
+            }
+
             if (!Env.marker(c, "stage2.done").exists() && !stopping) {
                 acquireWake()
                 setNotif("Installing compilers, debuggers and extensions…")

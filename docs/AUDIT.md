@@ -48,7 +48,7 @@ architecture. NOT YET = possible later, not in this build.
 | 118-119 | Compression libs, TLS | INCLUDED (zlib, xz, zstd, bzip2, OpenSSL, ca-certificates) |
 | 120 | Network diagnostics | INCLUDED (ip, ping, dig, nc, traceroute) |
 
-Extra beyond the PDF: C#/.NET (best effort), Kotlin compiler, TypeScript, Open VSX extension set (README).
+Extra beyond the PDF: C#/.NET (best effort), Kotlin compiler, TypeScript. No extensions are installed automatically.
 
 ## Not tested
 Nothing here has been run on a phone or compiled in the authoring environment. Every "INCLUDED" means

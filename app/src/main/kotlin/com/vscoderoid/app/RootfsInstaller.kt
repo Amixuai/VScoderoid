@@ -194,7 +194,7 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
         )
         write("etc/dpkg/dpkg.cfg.d/99vscoderoid", "force-unsafe-io\n")
         write("etc/pip.conf", "[global]\nbreak-system-packages = true\n")
-        for (d in listOf("workspace", "tmp", "root", "opt/vscoderoid", "var/lib/vscoderoid", "root/.config/code-server")) {
+        for (d in listOf("workspace", "sdcard", "storage", "tmp", "root", "opt/vscoderoid", "var/lib/vscoderoid", "root/.config/code-server")) {
             File(root, d).mkdirs()
         }
         Os.chmod(File(root, "tmp").path, 0x1FF or 0x200) // 1777

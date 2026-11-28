@@ -15,6 +15,7 @@ object Proot {
         if (link.exists() || Files.isSymbolicLink(link.toPath())) link.delete()
         Os.symlink(File(nativeDir(c), "libtalloc.so").absolutePath, link.absolutePath)
         writeFakeProc(c)
+        for (d in listOf("sdcard", "storage")) File(Env.rootfs(c), d).mkdirs()
     }
 
     private fun writeFakeProc(c: Context) {
@@ -49,6 +50,9 @@ object Proot {
             a += listOf("-b", "$fake/$n:/proc/$n")
         }
         a += listOf("-b", "${Env.workspace().absolutePath}:/workspace")
+        // Whole phone storage is reachable from Open Folder / terminal: /sdcard and /storage/<volume>.
+        a += listOf("-b", "${Env.workspace().parentFile!!.absolutePath}:/sdcard")
+        a += listOf("-b", "/storage:/storage")
         a += listOf(
             "/usr/bin/env", "-i",
             "HOME=/root", "USER=root", "LOGNAME=root", "LANG=C.UTF-8",

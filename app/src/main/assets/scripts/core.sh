@@ -91,7 +91,8 @@ cat > "$S/settings.json" <<'JSON'
   "clangd.path": "/usr/bin/clangd",
   "java.jdt.ls.java.home": "/usr/lib/jvm/java-21-openjdk-arm64",
   "git.openRepositoryInParentFolders": "always",
-  "extensions.autoUpdate": false
+  "extensions.autoUpdate": false,
+  "extensions.ignoreRecommendations": true
 }
 JSON
 fi

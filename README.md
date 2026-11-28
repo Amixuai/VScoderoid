@@ -20,8 +20,7 @@ bundles them in the APK as native libraries (Android 10+ only allows running bin
    ripgrep, fd, sqlite, curl, rsync, zip… and code-server.
 4. The editor opens. Stage 2 keeps installing in the background (notification shows it): Clang/LLDB/clangd,
    JDK 21, Maven, Gradle, Go, Rust/Cargo, PHP, Ruby, Kotlin, TypeScript + language server, .NET (best effort)
-   and Open VSX extensions (Python, clangd, CodeLLDB, CMake Tools, rust-analyzer, Go, Java + debug, Kotlin,
-   C#, PHP, Ruby, Prettier, ESLint, Live Server). Reload the editor window after stage 2 to activate extensions.
+   No extension is ever installed automatically; install what you want from the Extensions view (Open VSX).
 
 Expected total size: roughly 2.5–3.5 GB once stage 2 finishes (the APK itself is small).
 
@@ -40,3 +39,15 @@ Expected total size: roughly 2.5–3.5 GB once stage 2 finishes (the APK itself 
 - Android 12+ can kill many background child processes ("phantom process killer"). If the editor dies in the
   background, tell us the Android version/phone; there is no app-side fix that works on every phone.
 - Desktop Linux GUI apps (GTK, X11) are not included in this architecture. See docs/AUDIT.md.
+
+## Engine
+code-server (Coder) = the real VS Code web workbench and Extension Host, served from inside Debian and shown in an
+Android WebView. It is not VSCodium Desktop (Electron), not OpenVSCode Server, not a custom editor.
+
+## Opening folders
+- The editor opens `/workspace` (= `/storage/emulated/0/.Vscoderoid`) and remembers the last folder you opened.
+- Whole phone storage is visible inside Debian as `/sdcard` (SD cards under `/storage/<id>`), so File > Open Folder
+  can browse it.
+- The **Folder** key at the left of the key bar opens the Android folder picker and opens the chosen folder.
+  Android hides some folders from its picker (storage root, Download, Android/data, hidden folders); use
+  File > Open Folder and type `/workspace` or `/sdcard/...` for those.
