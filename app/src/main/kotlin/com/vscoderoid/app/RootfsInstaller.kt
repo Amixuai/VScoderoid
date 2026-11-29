@@ -32,7 +32,12 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
 
         val tarball = File(c.filesDir, "rootfs.tar.download")
         IdeState.set(IdeState.Phase.SETUP, "Downloading Debian 13 (ARM64)")
-        Downloader.download(Env.ROOTFS_URLS, tarball, "Debian 13 base system", log)
+        var usedLine = ""
+        Downloader.download(Env.ROOTFS_URLS, tarball, "Debian 13 base system") { l ->
+            log(l)
+            if (l.startsWith("Downloaded")) usedLine = l
+        }
+        val downloadBytes = tarball.length()
 
         IdeState.set(IdeState.Phase.SETUP, "Unpacking Debian")
         deleteTree(root)
@@ -40,6 +45,10 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
         extract(tarball, root)
         configure()
         installScripts()
+        File(root, "var/lib/vscoderoid/rootfs-source.txt").apply {
+            parentFile?.mkdirs()
+            writeText("$usedLine\ndownload_bytes=$downloadBytes\n")
+        }
         doneFlag.writeText("ok")
         tarball.delete()
         log("Debian rootfs ready")

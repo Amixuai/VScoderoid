@@ -11,14 +11,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
-import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.Gravity
-import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -26,11 +27,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.content.res.ColorStateList
 import android.widget.TextView
+import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -38,10 +42,9 @@ import java.net.URLEncoder
 class MainActivity : Activity() {
 
     private val BG = Color.parseColor("#1E1E1E")
-    private val KEY_BG = Color.parseColor("#2D2D30")
     private val ACCENT = Color.parseColor("#3B9CFF")
 
-    private lateinit var web: WebView
+    private lateinit var web: ModWebView
     private lateinit var overlay: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var detailView: TextView
@@ -49,12 +52,12 @@ class MainActivity : Activity() {
     private lateinit var logBtn: Button
     private lateinit var bar: ProgressBar
     private lateinit var barText: TextView
-    private lateinit var keyBar: HorizontalScrollView
+    private lateinit var keyBar: KeyBar
 
-    private var ctrl = false
-    private var alt = false
-    private var ctrlBtn: Button? = null
-    private var altBtn: Button? = null
+    private companion object {
+        const val REQ_FOLDER = 3
+        const val REQ_FILE = 4
+    }
 
     private var requested = false
     private var loaded = false
@@ -66,6 +69,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = BG
         window.navigationBarColor = BG
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+        )
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
         val frame = FrameLayout(this)
@@ -74,7 +80,7 @@ class MainActivity : Activity() {
         overlay = buildOverlay()
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
-        keyBar = buildKeyBar()
+        keyBar = KeyBar(this, web)
         root.addView(keyBar, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
 
@@ -267,7 +273,7 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(send, "Share log"))
     }
 
-    private fun buildWebView(main: Boolean): WebView = WebView(this).apply {
+    private fun buildWebView(main: Boolean): ModWebView = ModWebView(this).apply {
         setBackgroundColor(BG)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -276,14 +282,24 @@ class MainActivity : Activity() {
         if (main) {
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
+            addJavascriptInterface(Bridge(), "VSCAndroid")
         }
         webViewClient = object : WebViewClient() {
             override fun doUpdateVisitedHistory(v: WebView, url: String?, isReload: Boolean) {
                 val u = url?.let { Uri.parse(it) } ?: return
-                if (u.host == "127.0.0.1") {
-                    u.getQueryParameter("folder")?.takeIf { it.startsWith("/") }?.let {
-                        prefs().edit().putString("folder", it).apply()
+                if (main && u.host == "127.0.0.1") {
+                    u.getQueryParameter("folder")?.takeIf { it.startsWith("/") }?.let { f ->
+                        val c = canonical(f)
+                        if (c != f) { v.post { v.loadUrl(folderUrl(c)) }; return }
+                        prefs().edit().putString("folder", f).apply()
                     }
+                }
+            }
+
+            override fun onPageFinished(v: WebView, url: String?) {
+                if (main && url != null && Uri.parse(url).host == "127.0.0.1") {
+                    v.evaluateJavascript(WebInjection.PAGE_SCRIPT, null)
+                    v.requestFocus()
                 }
             }
 
@@ -315,91 +331,106 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildKeyBar(): HorizontalScrollView {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(KEY_BG) }
+    // ------------------------------------------------------------------ Android pickers (Show Local button)
 
-        fun key(label: String, onClick: () -> Unit): Button = Button(this).apply {
-            text = label; isAllCaps = false; textSize = 14f
-            setTextColor(Color.WHITE); setBackgroundColor(KEY_BG)
-            minWidth = dp(44); minimumWidth = dp(44); minHeight = dp(40); minimumHeight = dp(40)
-            setPadding(dp(8), 0, dp(8), 0)
-            isFocusable = false; isFocusableInTouchMode = false // keep focus (and the soft keyboard) on the editor
-            stateListAnimator = null
-            setOnClickListener { onClick() }
-            row.addView(this, LinearLayout.LayoutParams(-2, dp(44)))
-        }
-
-        key("Esc") { sendKey(KeyEvent.KEYCODE_ESCAPE) }
-        key("Tab") { sendKey(KeyEvent.KEYCODE_TAB) }
-        ctrlBtn = key("Ctrl") { ctrl = !ctrl; refreshMods() }
-        altBtn = key("Alt") { alt = !alt; refreshMods() }
-        key("←") { sendKey(KeyEvent.KEYCODE_DPAD_LEFT) }
-        key("↓") { sendKey(KeyEvent.KEYCODE_DPAD_DOWN) }
-        key("↑") { sendKey(KeyEvent.KEYCODE_DPAD_UP) }
-        key("→") { sendKey(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        key("Home") { sendKey(KeyEvent.KEYCODE_MOVE_HOME) }
-        key("End") { sendKey(KeyEvent.KEYCODE_MOVE_END) }
-        key("PgUp") { sendKey(KeyEvent.KEYCODE_PAGE_UP) }
-        key("PgDn") { sendKey(KeyEvent.KEYCODE_PAGE_DOWN) }
-        for (ch in "{}[]()<>;:'\"/\\|&~`-_=+*#\$%!@^?") key(ch.toString()) { sendChar(ch) }
-        for (l in listOf('c', 'd', 'z', 'l', 'r', 's', 'p')) key("^${l.uppercaseChar()}") { sendCombo(l) }
-
-        return HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setBackgroundColor(KEY_BG)
-            visibility = View.GONE
-            addView(row, ViewGroup.LayoutParams(-2, -2))
+    /** Called from the "Show Local" button that the page script adds next to OK in Open Folder / Open File. */
+    private inner class Bridge {
+        @JavascriptInterface
+        fun pick(kind: String) {
+            runOnUiThread { if (kind == "file") pickFile() else pickFolder() }
         }
     }
 
-    // ------------------------------------------------------------------ developer keyboard helpers
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
-    private fun refreshMods() {
-        ctrlBtn?.setTextColor(if (ctrl) ACCENT else Color.WHITE)
-        altBtn?.setTextColor(if (alt) ACCENT else Color.WHITE)
+    private fun pickFolder() {
+        try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_FOLDER) }
+        catch (e: Exception) { toast("No Android folder picker available") }
     }
 
-    private fun resetMods() { ctrl = false; alt = false; refreshMods() }
-
-    private fun meta(extraCtrl: Boolean = false): Int {
-        var m = 0
-        if (ctrl || extraCtrl) m = m or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
-        if (alt) m = m or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
-        return m
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
+        try { startActivityForResult(i, REQ_FILE) } catch (e: Exception) { toast("No Android file picker available") }
     }
 
-    private fun fire(code: Int, meta: Int) {
-        val t = SystemClock.uptimeMillis()
-        web.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, meta))
-        web.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0, meta))
-    }
-
-    private fun sendKey(code: Int) { fire(code, meta()); resetMods() }
-
-    private fun sendCombo(letter: Char) {
-        val code = KeyEvent.keyCodeFromString("KEYCODE_" + letter.uppercaseChar())
-        fire(code, meta(extraCtrl = true)); resetMods()
-    }
-
-    private fun sendChar(ch: Char) {
-        if (ctrl || alt) {
-            val code = KeyEvent.keyCodeFromString("KEYCODE_" + ch.uppercaseChar())
-            if (code != KeyEvent.KEYCODE_UNKNOWN) { fire(code, meta()); resetMods(); return }
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        when (requestCode) {
+            REQ_FOLDER -> {
+                val p = guestPath(DocumentsContract.getTreeDocumentId(uri), uri)
+                if (p == null) { toast("Only folders on phone storage or SD card can be opened"); return }
+                web.loadUrl(folderUrl(canonical(p)))
+            }
+            REQ_FILE -> {
+                val p = guestPath(DocumentsContract.getDocumentId(uri), uri)
+                if (p == null) { toast("Only files on phone storage or SD card can be opened"); return }
+                val path = canonical(p)
+                val parent = path.substringBeforeLast('/', "/workspace").ifEmpty { "/" }
+                val payload = JSONArray().put(JSONArray().put("openFile").put("vscode-remote://127.0.0.1:${Env.PORT}$path")).toString()
+                web.loadUrl(folderUrl(parent) + "&payload=" + URLEncoder.encode(payload, "UTF-8"))
+            }
         }
-        val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(charArrayOf(ch))
-        events?.forEach { web.dispatchKeyEvent(it) }
-        resetMods()
     }
 
-    /** Lets the on-screen Ctrl/Alt toggles also modify keys coming from a hardware keyboard. */
+    /** content://...externalstorage.../primary:Documents/app  ->  /sdcard/Documents/app inside Debian. */
+    private fun guestPath(id: String, uri: Uri): String? {
+        if (uri.authority != "com.android.externalstorage.documents") return null
+        val i = id.indexOf(':')
+        if (i < 0) return null
+        val vol = id.substring(0, i)
+        val rel = id.substring(i + 1).trim('/')
+        val base = if (vol == "primary") "/sdcard" else "/storage/$vol"
+        return if (rel.isEmpty()) base else "$base/$rel"
+    }
+
+    /** One name per folder: the workspace is always /workspace, never /sdcard/.Vscoderoid (debugger and git paths match). */
+    private fun canonical(path: String): String {
+        for (r in listOf("/sdcard/.Vscoderoid", "/storage/emulated/0/.Vscoderoid", "/storage/self/primary/.Vscoderoid")) {
+            if (path == r || path.startsWith("$r/")) return "/workspace" + path.removePrefix(r)
+        }
+        return path
+    }
+
+    // ------------------------------------------------------------------ Volume Down = show / hide the soft keyboard
+
+    private fun keyboardVisible() =
+        ViewCompat.getRootWindowInsets(web)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+
+    private fun toggleKeyboard() {
+        val imm = getSystemService(InputMethodManager::class.java)
+        if (keyboardVisible()) { imm.hideSoftInputFromWindow(web.windowToken, 0); return }
+        web.requestFocus()
+        web.evaluateJavascript(WebInjection.FOCUS_INPUT, null)
+        web.postDelayed({ imm.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT) }, 60)
+        web.postDelayed({ if (!keyboardVisible()) imm.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT) }, 500)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && IdeState.phase == IdeState.Phase.READY) {
+            if (event.repeatCount == 0) toggleKeyboard()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && IdeState.phase == IdeState.Phase.READY) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    /** Lets the on-screen Ctrl/Alt/Shift also modify keys that come from a hardware keyboard. */
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        val isMod = e.keyCode in intArrayOf(
+        val skip = e.keyCode in intArrayOf(
             KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT, KeyEvent.KEYCODE_ALT_LEFT,
             KeyEvent.KEYCODE_ALT_RIGHT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
-            KeyEvent.KEYCODE_BACK
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_MENU
         )
-        if ((ctrl || alt) && !isMod && e.action == KeyEvent.ACTION_DOWN && e.metaState == 0) {
-            fire(e.keyCode, meta()); resetMods(); return true
+        if (web.anyMod() && !skip && e.action == KeyEvent.ACTION_DOWN && e.metaState == 0) {
+            web.fireKey(e.keyCode, web.metaState()); web.clearMods(); return true
         }
         return super.dispatchKeyEvent(e)
     }
