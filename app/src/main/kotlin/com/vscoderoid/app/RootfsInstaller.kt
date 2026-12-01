@@ -199,7 +199,7 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
         write("etc/hostname", "vscoderoid\n")
         write(
             "etc/apt/apt.conf.d/99vscoderoid",
-            "APT::Sandbox::User \"root\";\nAcquire::Retries \"3\";\nAPT::Install-Recommends \"false\";\n"
+            "APT::Sandbox::User \"root\";\nAcquire::Retries \"3\";\nAPT::Install-Recommends \"false\";\nDPkg::Post-Invoke { \"sh /opt/vscoderoid/fix-perms.sh\"; };\n"
         )
         write("etc/dpkg/dpkg.cfg.d/99vscoderoid", "force-unsafe-io\n")
         write("etc/pip.conf", "[global]\nbreak-system-packages = true\n")
@@ -221,5 +221,10 @@ class RootfsInstaller(private val c: Context, private val log: (String) -> Unit)
         // login shells also pick up PATH helpers
         val bashrc = c.assets.open("scripts/bashrc.sh").bufferedReader().readText()
         File(root, "root/.bashrc").writeText(bashrc)
+        // refresh the apt hook on every start so existing installs get it too
+        File(root, "etc/apt/apt.conf.d/99vscoderoid").writeText(
+            "APT::Sandbox::User \"root\";\nAcquire::Retries \"3\";\nAPT::Install-Recommends \"false\";\n" +
+                "DPkg::Post-Invoke { \"sh /opt/vscoderoid/fix-perms.sh\"; };\n"
+        )
     }
 }

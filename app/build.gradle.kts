@@ -10,7 +10,7 @@ android {
     defaultConfig {
         applicationId = "com.vscoderoid.app"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 29
         versionCode = 1
         versionName = "1.0.0"
         ndk { abiFilters += "arm64-v8a" }

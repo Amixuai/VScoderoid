@@ -37,3 +37,14 @@ Type `vscoderoid-info` in the terminal: storage by component, memory, biggest pr
 ## Known limits
 PRoot is not a VM (no FUSE, no systemd, no Docker). Android 12+ may kill background processes. No Linux desktop/X11
 apps. See docs/AUDIT.md for the full 120-tool audit and what is not verified.
+
+## Storage modes (update 3)
+- Default workspace: `/storage/emulated/0/.VScoderoid-Pro` (with `.nomedia`), shown as `/workspace` in Debian.
+  Older builds used `.Vscoderoid`; those projects are still reachable as `/sdcard/.Vscoderoid` (type the path in Open Folder).
+- The app asks for normal storage access (not "All files access"). If you decline, choose "Continue without storage access":
+  projects then live inside the app and nothing is requested.
+- Open Folder starts Android's folder picker. A folder the app can write to opens directly (no copy, no links).
+  Any other folder (SD card, or when access was declined) is copied into the app and synced back automatically;
+  dependency folders (node_modules, .venv, target, build, ...) stay inside the app only. Picking a folder never changes
+  the default workspace.
+- Editor settings are private to the app (`/root/.local/share/code-server/User`), theme `Dark+`.

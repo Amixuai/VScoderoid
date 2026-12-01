@@ -70,14 +70,14 @@ if ! command -v code-server >/dev/null 2>&1; then
 fi
 command -v code-server >/dev/null 2>&1 || { say "code-server missing after install"; exit 1; }
 
-# ---- editor settings: stored in the public workspace so they survive reinstall ------------------
-step 95 100 "Finishing setup"
-S=/workspace/.vscoderoid-settings
+# ---- editor settings: private to the app, never inside the public workspace -----------------
 U=/root/.local/share/code-server/User
-mkdir -p "$S" "$U"
-if [ ! -e "$S/settings.json" ]; then
-cat > "$S/settings.json" <<'JSON'
+mkdir -p "$U"
+if [ ! -e "$U/settings.json" ]; then
+cat > "$U/settings.json" <<'JSON'
 {
+  "workbench.colorTheme": "Dark+",
+  "window.autoDetectColorScheme": false,
   "telemetry.telemetryLevel": "off",
   "workbench.startupEditor": "none",
   "security.workspace.trust.enabled": false,
@@ -87,20 +87,19 @@ cat > "$S/settings.json" <<'JSON'
   "files.autoSave": "afterDelay",
   "terminal.integrated.fontSize": 13,
   "terminal.integrated.defaultProfile.linux": "bash",
+  "git.openRepositoryInParentFolders": "always",
   "files.watcherExclude": {
     "**/.git/objects/**": true,
     "**/.git/subtree-cache/**": true,
     "**/node_modules/**": true,
     "**/.venv/**": true
   },
-  "git.openRepositoryInParentFolders": "always",
   "extensions.autoUpdate": false,
   "extensions.ignoreRecommendations": true
 }
 JSON
 fi
-[ -e "$S/keybindings.json" ] || echo '[]' > "$S/keybindings.json"
-for f in settings.json keybindings.json; do ln -sfn "$S/$f" "$U/$f"; done
+[ -e "$U/keybindings.json" ] || echo '[]' > "$U/keybindings.json"
 
 touch "$M/core.done"
 say "core setup complete"

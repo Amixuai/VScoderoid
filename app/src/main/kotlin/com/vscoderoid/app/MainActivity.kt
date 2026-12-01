@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Message
 import android.provider.DocumentsContract
 import android.provider.Settings
@@ -35,6 +36,7 @@ import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -49,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var titleView: TextView
     private lateinit var detailView: TextView
     private lateinit var actionBtn: Button
+    private lateinit var action2Btn: Button
     private lateinit var logBtn: Button
     private lateinit var bar: ProgressBar
     private lateinit var barText: TextView
@@ -67,6 +70,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Env.init(this)
         window.statusBarColor = BG
         window.navigationBarColor = BG
         window.setSoftInputMode(
@@ -106,20 +110,14 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, p, r)
+        if (code == 2) storageStage = 1
         render(true)
     }
 
     // ------------------------------------------------------------------ state rendering
 
     private fun render(autoStart: Boolean) {
-        if (!Workspace.hasAccess(this)) {
-            showOverlay(
-                "Storage access needed",
-                "Your projects are kept in /storage/emulated/0/.Vscoderoid so they survive uninstall.",
-                "Allow access"
-            ) { askStorage() }
-            return
-        }
+        if (!ensureStorage()) return
         if (autoStart && !requested && IdeState.phase == IdeState.Phase.IDLE) {
             requested = true
             IdeService.start(this)
@@ -189,19 +187,45 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun askStorage() {
+    private var storageStage = 0
+
+    /** Decides where projects live. Returns false while the user still has to choose. */
+    private fun ensureStorage(): Boolean {
+        val mode = prefs().getString("storage", "") ?: ""
+        if (mode == "saf") { Env.init(this); return true }
+        if (Workspace.canUseDirect()) {
+            if (mode != "direct") prefs().edit().putString("storage", "direct").apply()
+            Env.init(this)
+            return true
+        }
+        if (mode == "direct") prefs().edit().putString("storage", "").apply()
+        val more = storageStage >= 1 && Build.VERSION.SDK_INT >= 30
+        showOverlay(
+            "Where should your projects live?",
+            if (!more) "Recommended: allow storage access. Projects then live in /storage/emulated/0/.VScoderoid-Pro and any folder you pick opens directly.\n\nOr continue without it: projects stay inside the app, and a folder you pick is copied in and synced back."
+            else "Android is still blocking direct access. You can also turn on 'All files access' (optional), or continue without it.",
+            if (!more) "Allow storage access" else "Open the All files access setting",
+            btn2 = "Continue without storage access",
+            onClick2 = { prefs().edit().putString("storage", "saf").apply(); Env.init(this); render(true) },
+            onClick = { if (!more) askStoragePermission() else askAllFiles() }
+        )
+        return false
+    }
+
+    private fun askStoragePermission() {
+        requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE), 2)
+    }
+
+    private fun askAllFiles() {
         if (Build.VERSION.SDK_INT >= 30) {
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
-            )
-        } else {
-            requestPermissions(
-                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE), 2
-            )
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
         }
     }
 
-    private fun showOverlay(title: String, detail: String, btn: String?, onClick: (() -> Unit)? = null) {
+    private fun showOverlay(
+        title: String, detail: String, btn: String?,
+        btn2: String? = null, onClick2: (() -> Unit)? = null, onClick: (() -> Unit)? = null
+    ) {
         overlay.visibility = View.VISIBLE
         keyBar.visibility = View.GONE
         titleView.text = title
@@ -221,6 +245,12 @@ class MainActivity : Activity() {
             actionBtn.visibility = View.VISIBLE
             actionBtn.text = btn
             actionBtn.setOnClickListener { onClick?.invoke() }
+        }
+        if (btn2 == null) action2Btn.visibility = View.GONE
+        else {
+            action2Btn.visibility = View.VISIBLE
+            action2Btn.text = btn2
+            action2Btn.setOnClickListener { onClick2?.invoke() }
         }
     }
 
@@ -250,6 +280,7 @@ class MainActivity : Activity() {
             indeterminateTintList = ColorStateList.valueOf(ACCENT)
         }
         actionBtn = Button(context).apply { visibility = View.GONE }
+        action2Btn = Button(context).apply { visibility = View.GONE }
         logBtn = Button(context).apply {
             text = "Share log"; visibility = View.GONE
             setOnClickListener { shareLog() }
@@ -259,6 +290,7 @@ class MainActivity : Activity() {
         addView(bar, LinearLayout.LayoutParams(-1, dp(10)))
         addView(barText, LinearLayout.LayoutParams(-1, -2))
         addView(actionBtn, LinearLayout.LayoutParams(-2, -2))
+        addView(action2Btn, LinearLayout.LayoutParams(-2, -2))
         addView(logBtn, LinearLayout.LayoutParams(-2, -2))
     }
 
@@ -337,7 +369,7 @@ class MainActivity : Activity() {
     private inner class Bridge {
         @JavascriptInterface
         fun pick(kind: String) {
-            runOnUiThread { if (kind == "file") pickFile() else pickFolder() }
+            runOnUiThread { if (kind == "folder") pickFolder() }
         }
     }
 
@@ -348,31 +380,37 @@ class MainActivity : Activity() {
         catch (e: Exception) { toast("No Android folder picker available") }
     }
 
-    private fun pickFile() {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
-        try { startActivityForResult(i, REQ_FILE) } catch (e: Exception) { toast("No Android file picker available") }
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
-        if (resultCode != RESULT_OK || uri == null) return
-        when (requestCode) {
-            REQ_FOLDER -> {
-                val p = guestPath(DocumentsContract.getTreeDocumentId(uri), uri)
-                if (p == null) { toast("Only folders on phone storage or SD card can be opened"); return }
-                web.loadUrl(folderUrl(canonical(p)))
-            }
-            REQ_FILE -> {
-                val p = guestPath(DocumentsContract.getDocumentId(uri), uri)
-                if (p == null) { toast("Only files on phone storage or SD card can be opened"); return }
-                val path = canonical(p)
-                val parent = path.substringBeforeLast('/', "/workspace").ifEmpty { "/" }
-                val payload = JSONArray().put(JSONArray().put("openFile").put("vscode-remote://127.0.0.1:${Env.PORT}$path")).toString()
-                web.loadUrl(folderUrl(parent) + "&payload=" + URLEncoder.encode(payload, "UTF-8"))
-            }
+        if (requestCode != REQ_FOLDER || resultCode != RESULT_OK || uri == null) return
+        openPickedFolder(uri)
+    }
+
+    private fun hostPathOf(guest: String): File? = when {
+        guest == "/sdcard" || guest.startsWith("/sdcard/") ->
+            File(Environment.getExternalStorageDirectory(), guest.removePrefix("/sdcard"))
+        guest.startsWith("/storage/") -> File(guest)
+        else -> null
+    }
+
+    private fun openPickedFolder(uri: Uri) {
+        val p = guestPath(DocumentsContract.getTreeDocumentId(uri), uri)
+        val host = p?.let { hostPathOf(it) }
+        if (!Env.privateMode && p != null && host != null && host.isDirectory && host.canWrite()) {
+            web.loadUrl(folderUrl(canonical(p)))          // direct: no copy, no links
+            return
         }
+        toast("Copying the folder into the app. Changes are synced back to it automatically.")
+        Thread {
+            try {
+                val m = SafMirrors.open(this, uri)
+                runOnUiThread { web.loadUrl(folderUrl("/saf/" + m.id)) }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Could not open that folder: ${e.message}") }
+            }
+        }.start()
     }
 
     /** content://...externalstorage.../primary:Documents/app  ->  /sdcard/Documents/app inside Debian. */
@@ -388,8 +426,9 @@ class MainActivity : Activity() {
 
     /** One name per folder: the workspace is always /workspace, never /sdcard/.Vscoderoid (debugger and git paths match). */
     private fun canonical(path: String): String {
-        for (r in listOf("/sdcard/.Vscoderoid", "/storage/emulated/0/.Vscoderoid", "/storage/self/primary/.Vscoderoid")) {
-            if (path == r || path.startsWith("$r/")) return "/workspace" + path.removePrefix(r)
+        val low = path.lowercase()
+        for (r in listOf("/sdcard/.vscoderoid-pro", "/storage/emulated/0/.vscoderoid-pro", "/storage/self/primary/.vscoderoid-pro")) {
+            if (low == r || low.startsWith("$r/")) return "/workspace" + path.substring(r.length)
         }
         return path
     }

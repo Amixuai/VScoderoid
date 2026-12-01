@@ -27,5 +27,21 @@ object Env {
     fun marker(c: Context, name: String) = File(rootfs(c), "var/lib/vscoderoid/$name")
 
     /** Public hidden workspace: /storage/emulated/0/.Vscoderoid (with a .nomedia file inside). */
-    fun workspace() = File(Environment.getExternalStorageDirectory(), ".Vscoderoid")
+    @Volatile var privateMode = false
+        private set
+    private var privateDir: File? = null
+
+    fun init(c: Context) {
+        privateDir = File(c.filesDir, "workspace")
+        privateMode = c.getSharedPreferences("ide", Context.MODE_PRIVATE).getString("storage", "") == "saf"
+    }
+
+    /** Default public workspace: /storage/emulated/0/.VScoderoid-Pro (with a .nomedia file inside). */
+    fun publicWorkspace() = File(Environment.getExternalStorageDirectory(), ".VScoderoid-Pro")
+
+    /** The folder that appears as /workspace in Debian. Private when the user chose not to give storage access. */
+    fun workspace(): File = if (privateMode) (privateDir ?: File("/data/local/tmp/vscoderoid-ws")) else publicWorkspace()
+
+    /** Copies of folders picked through the Android folder picker (shown as /saf in Debian). */
+    fun mirrors(c: Context) = File(c.filesDir, "mirrors").apply { mkdirs() }
 }

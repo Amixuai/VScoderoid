@@ -12,6 +12,18 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 object Workspace {
+    /** True when the app can create and use /storage/emulated/0/.VScoderoid-Pro by path (no picker needed). */
+    fun canUseDirect(): Boolean {
+        val d = Env.publicWorkspace()
+        return try {
+            d.mkdirs()
+            if (!d.isDirectory) return false
+            val nomedia = File(d, ".nomedia")
+            if (!nomedia.exists()) nomedia.createNewFile()
+            selfTest(d) == null
+        } catch (e: Exception) { false }
+    }
+
     fun hasAccess(c: Context): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else ContextCompat.checkSelfPermission(c, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
@@ -27,8 +39,7 @@ object Workspace {
     }
 
     /** Real write / read / rename / delete test. Returns null on success, else an error text. */
-    fun selfTest(): String? {
-        val d = Env.workspace()
+    fun selfTest(d: File = Env.workspace()): String? {
         val a = File(d, ".vscoderoid-selftest-a")
         val b = File(d, ".vscoderoid-selftest-b")
         return try {

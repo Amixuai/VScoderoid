@@ -1,6 +1,7 @@
 package com.vscoderoid.app
 
 import android.content.Context
+import android.os.Environment
 import android.system.Os
 import java.io.File
 import java.nio.file.Files
@@ -15,15 +16,12 @@ object Proot {
         if (link.exists() || Files.isSymbolicLink(link.toPath())) link.delete()
         Os.symlink(File(nativeDir(c), "libtalloc.so").absolutePath, link.absolutePath)
         writeFakeProc(c)
-        for (d in listOf("sdcard", "storage")) File(Env.rootfs(c), d).mkdirs()
+        for (d in listOf("sdcard", "storage", "saf")) File(Env.rootfs(c), d).mkdirs()
 
-        // Open Folder starts in the home directory when no folder is open: make the public folders visible there.
+        // no helper symlinks are created; remove the ones older builds made
         for (name in listOf("workspace", "sdcard")) {
             val l = File(Env.rootfs(c), "root/$name")
-            if (!Files.isSymbolicLink(l.toPath()) && !l.exists()) {
-                l.parentFile?.mkdirs()
-                Os.symlink("/$name", l.absolutePath)
-            }
+            if (Files.isSymbolicLink(l.toPath())) l.delete()
         }
 
         // `vscoderoid-info` shows real storage / memory numbers from inside the terminal
@@ -65,9 +63,11 @@ object Proot {
             a += listOf("-b", "$fake/$n:/proc/$n")
         }
         a += listOf("-b", "${Env.workspace().absolutePath}:/workspace")
-        // Whole phone storage is reachable from Open Folder / terminal: /sdcard and /storage/<volume>.
-        a += listOf("-b", "${Env.workspace().parentFile!!.absolutePath}:/sdcard")
-        a += listOf("-b", "/storage:/storage")
+        a += listOf("-b", "${Env.mirrors(c).absolutePath}:/saf")
+        if (!Env.privateMode) { // whole phone storage, only when the user gave storage access
+            a += listOf("-b", "${Environment.getExternalStorageDirectory().absolutePath}:/sdcard")
+            a += listOf("-b", "/storage:/storage")
+        }
         a += listOf(
             "/usr/bin/env", "-i",
             "HOME=/root", "USER=root", "LOGNAME=root", "LANG=C.UTF-8",

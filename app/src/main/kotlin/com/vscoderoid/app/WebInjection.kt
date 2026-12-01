@@ -15,62 +15,72 @@ object WebInjection {
   if (window.__vscAndroidInit) return;
   window.__vscAndroidInit = true;
 
-  /* ---- phone layout: let the status bar and the editor tab strip scroll sideways ---- */
+  /* ---- phone layout: the whole status bar and the editor tab strip scroll sideways ---- */
   var s = document.createElement('style');
   s.textContent =
-    '.monaco-workbench .part.statusbar .items-container{overflow-x:auto!important;overflow-y:hidden!important;flex-wrap:nowrap!important;scrollbar-width:none}' +
-    '.monaco-workbench .part.statusbar .items-container::-webkit-scrollbar{display:none}' +
-    '.monaco-workbench .part.statusbar .statusbar-item{flex-shrink:0!important}' +
+    '.monaco-workbench .part.statusbar{overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:none;touch-action:pan-x!important}' +
+    '.monaco-workbench .part.statusbar::-webkit-scrollbar{display:none}' +
+    '.monaco-workbench .part.statusbar *{touch-action:pan-x!important}' +
+    '.monaco-workbench .part.statusbar .items-container{flex-wrap:nowrap!important;flex-shrink:0!important;overflow:visible!important;width:auto!important;min-width:max-content!important}' +
+    '.monaco-workbench .part.statusbar .statusbar-item{flex-shrink:0!important;white-space:nowrap!important}' +
     '.monaco-workbench .part.editor>.content .editor-group-container>.title .tabs-container{overflow-x:auto!important;scrollbar-width:none}' +
     '.monaco-workbench .part.editor>.content .editor-group-container>.title .tabs-container::-webkit-scrollbar{display:none}';
   (document.head || document.documentElement).appendChild(s);
 
-  /* ---- "Show Local" button next to OK in the Open Folder / Open File dialog ---- */
+  /* ---- Open Folder: start the Android folder picker straight away (the dialog stays underneath as a fallback) ---- */
   function titleOf(w){ var t = w.querySelector('.quick-input-title'); return t ? (t.textContent || '').trim() : ''; }
-  function kindOf(title){
-    if (/open\s+folder/i.test(title)) return 'folder';
-    if (/open\s+file/i.test(title)) return 'file';
-    return null;
-  }
-  function findOk(w){
-    var c = w.querySelectorAll('a, button, [role="button"], .monaco-button');
-    for (var i = 0; i < c.length; i++) { if ((c[i].textContent || '').trim() === 'OK') return c[i]; }
-    return null;
-  }
+  function isOpenFolder(title){ return /open\s+folder/i.test(title); }
   function scan(){
     document.querySelectorAll('.quick-input-widget').forEach(function(w){
-      var old = w.querySelector('.vsc-show-local');
       var visible = w.style.display !== 'none';
-      var kind = visible ? kindOf(titleOf(w)) : null;
-      if (!kind) { if (old) old.remove(); return; }
-      var ok = findOk(w);
-      if (!ok) return;
-      if (old && old.dataset.kind === kind) return;
-      if (old) old.remove();
-      var b = document.createElement('a');
-      b.className = ok.className + ' vsc-show-local';
-      b.textContent = 'Show Local';
-      b.setAttribute('role', 'button');
-      b.dataset.kind = kind;
-      b.style.cssText = 'margin-left:6px;background:#2d2d30;color:#ccc;border:1px solid #555;cursor:pointer;white-space:nowrap;';
-      b.addEventListener('mousedown', function(e){ e.preventDefault(); e.stopPropagation(); });
-      b.addEventListener('click', function(e){
-        e.preventDefault(); e.stopPropagation();
-        if (window.VSCAndroid) window.VSCAndroid.pick(kind);
-      });
-      ok.parentNode.insertBefore(b, ok.nextSibling);
+      if (visible && isOpenFolder(titleOf(w))) {
+        if (!w.__vscAsked) { w.__vscAsked = true; if (window.VSCAndroid) window.VSCAndroid.pick('folder'); }
+      } else if (!visible) { w.__vscAsked = false; }
     });
   }
   function attach(w){
     if (w.__vscObs) return;
     w.__vscObs = true;
-    new MutationObserver(function(){ clearTimeout(w.__vscT); w.__vscT = setTimeout(scan, 80); })
+    new MutationObserver(function(){ clearTimeout(w.__vscT); w.__vscT = setTimeout(scan, 60); })
       .observe(w, {childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'], characterData: true});
   }
   function ensure(){ document.querySelectorAll('.quick-input-widget').forEach(attach); scan(); }
-  new MutationObserver(function(){ clearTimeout(window.__vscEnsure); window.__vscEnsure = setTimeout(ensure, 150); })
+  new MutationObserver(function(){ clearTimeout(window.__vscEnsure); window.__vscEnsure = setTimeout(ensure, 120); })
     .observe(document.body, {childList: true, subtree: true});
   ensure();
+
+  /* ---- long-press in the terminal opens VS Code's terminal context menu (Copy, Paste, Select All, Clear...) ---- */
+  (function(){
+    var timer = null, sx = 0, sy = 0, target = null;
+    function inTerm(el){ return el && el.closest && el.closest('.xterm, .terminal-wrapper, .terminal-outer-container'); }
+    function cancel(){ clearTimeout(timer); }
+    document.addEventListener('touchstart', function(e){
+      if (e.touches.length !== 1 || !inTerm(e.target)) return;
+      var t = e.touches[0]; target = e.target; sx = t.clientX; sy = t.clientY;
+      clearTimeout(timer);
+      timer = setTimeout(function(){
+        var ev = new MouseEvent('contextmenu', {bubbles: true, cancelable: true, composed: true, view: window,
+          clientX: sx, clientY: sy, screenX: sx, screenY: sy, button: 2, buttons: 2});
+        (document.elementFromPoint(sx, sy) || target).dispatchEvent(ev);
+      }, 500);
+    }, {passive: true, capture: true});
+    document.addEventListener('touchmove', function(e){
+      var t = e.touches[0]; if (!t) return;
+      if (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10) cancel();
+    }, {passive: true, capture: true});
+    document.addEventListener('touchend', cancel, {passive: true, capture: true});
+    document.addEventListener('touchcancel', cancel, {passive: true, capture: true});
+  })();
+
+  /* ---- menu sub-menus (View >, ...) open on tap without the editor taking focus and raising the keyboard ---- */
+  document.addEventListener('touchend', function(e){
+    var t = e.target && e.target.closest ? e.target.closest('.monaco-menu .action-item') : null;
+    if (!t || !t.querySelector('.submenu-indicator')) return;
+    e.preventDefault(); e.stopPropagation();
+    ['mouseover', 'mousemove', 'mousedown', 'mouseup', 'click'].forEach(function(n){
+      t.dispatchEvent(new MouseEvent(n, {bubbles: true, cancelable: true, view: window}));
+    });
+  }, {capture: true, passive: false});
 })();
 """
 }

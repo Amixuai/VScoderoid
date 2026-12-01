@@ -44,6 +44,11 @@ class IdeService : Service() {
     private var server: Process? = null
     private var wake: PowerManager.WakeLock? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        Env.init(applicationContext)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,6 +90,7 @@ class IdeService : Service() {
             val installer = RootfsInstaller(c, this::log)
             installer.ensureRootfs()
             Proot.prepare(c)
+            SettingsMigration.run(c)
             if (!Env.marker(c, "core.done").exists()) installer.prefetchToolArchives()
 
             if (!Env.marker(c, "core.done").exists()) {
@@ -110,6 +116,7 @@ class IdeService : Service() {
             IdeState.set(IdeState.Phase.READY, "")
             watchThermal()
             measureStorageOnce()
+            startSafSync()
 
             if (!Env.marker(c, "ext-cleanup.done").exists() && !stopping) {
                 Proot.runScript(c, "cleanup-ext.sh") { log(it) }
@@ -216,6 +223,20 @@ class IdeService : Service() {
                 writeMetric("rootfs_bytes", total.toString())
             } catch (e: Exception) { }
         }.start()
+    }
+
+    /** Writes edits made in mirrored (picked) folders back to them, and pulls outside changes in. */
+    private fun startSafSync() {
+        Thread({
+            var tick = 0
+            while (!stopping) {
+                try { Thread.sleep(4000) } catch (e: InterruptedException) { return@Thread }
+                try {
+                    SafMirrors.pushAll(applicationContext)
+                    if (++tick % 15 == 0) SafMirrors.pullAll(applicationContext)
+                } catch (e: Exception) { log("folder sync: ${e.message}") }
+            }
+        }, "saf-sync").start()
     }
 
     private fun waitHealthy(): Boolean {
