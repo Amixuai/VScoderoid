@@ -193,6 +193,7 @@ class MainActivity : Activity() {
     private fun ensureStorage(): Boolean {
         val mode = prefs().getString("storage", "") ?: ""
         if (mode == "saf") { Env.init(this); return true }
+        if (mode == "direct") { Env.init(this); return true } // the service re-checks it when it starts
         if (Workspace.canUseDirect()) {
             if (mode != "direct") prefs().edit().putString("storage", "direct").apply()
             Env.init(this)

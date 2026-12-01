@@ -101,5 +101,6 @@ JSON
 fi
 [ -e "$U/keybindings.json" ] || echo '[]' > "$U/keybindings.json"
 
+bash /opt/vscoderoid/dedupe-node.sh || true
 touch "$M/core.done"
 say "core setup complete"

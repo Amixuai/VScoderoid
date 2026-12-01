@@ -20,7 +20,7 @@ object Workspace {
             if (!d.isDirectory) return false
             val nomedia = File(d, ".nomedia")
             if (!nomedia.exists()) nomedia.createNewFile()
-            selfTest(d) == null
+            selfTestRetry(d) == null
         } catch (e: Exception) { false }
     }
 
@@ -40,9 +40,13 @@ object Workspace {
 
     /** Real write / read / rename / delete test. Returns null on success, else an error text. */
     fun selfTest(d: File = Env.workspace()): String? {
-        val a = File(d, ".vscoderoid-selftest-a")
-        val b = File(d, ".vscoderoid-selftest-b")
+        // unique names: two checks running at once must never touch each other's files
+        val tag = System.nanoTime().toString(36)
+        val a = File(d, ".vscoderoid-selftest-a-$tag")
+        val b = File(d, ".vscoderoid-selftest-b-$tag")
         return try {
+            d.listFiles { f -> f.name.startsWith(".vscoderoid-selftest-") && System.currentTimeMillis() - f.lastModified() > 60_000 }
+                ?.forEach { it.delete() }
             a.writeText("ok")
             if (!a.renameTo(b)) return "rename failed"
             if (b.readText() != "ok") return "read-back mismatch"
@@ -52,6 +56,17 @@ object Workspace {
             a.delete(); b.delete()
             e.message ?: e.toString()
         }
+    }
+
+    /** The check can fail for a moment on shared storage; try a few times before giving up. */
+    fun selfTestRetry(d: File = Env.workspace(), tries: Int = 3): String? {
+        var err: String? = null
+        repeat(tries) { i ->
+            err = selfTest(d)
+            if (err == null) return null
+            if (i < tries - 1) Thread.sleep(300)
+        }
+        return err
     }
 
     /** Checks whether file-change events are delivered on shared storage (informational only). */

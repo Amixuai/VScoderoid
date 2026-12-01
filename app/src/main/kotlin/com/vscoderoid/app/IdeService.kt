@@ -82,8 +82,12 @@ class IdeService : Service() {
             val logf = Env.logFile(c)
             if (logf.exists() && logf.length() > 2_000_000) logf.delete()
 
+            if (!Env.privateMode && !Workspace.canUseDirect()) {
+                getSharedPreferences("ide", MODE_PRIVATE).edit().putString("storage", "").apply()
+                throw IOException("Storage access is no longer available. Tap Retry and choose again.")
+            }
             Workspace.ensure()
-            Workspace.selfTest()?.let { throw IOException("Workspace read/write test failed: $it") }
+            Workspace.selfTestRetry()?.let { log("WARNING: workspace self-test: $it (continuing)") }
             log("Workspace OK at ${Env.workspace()}; file watcher events: ${Workspace.watcherWorks()}")
 
             acquireWake()
@@ -118,6 +122,9 @@ class IdeService : Service() {
             measureStorageOnce()
             startSafSync()
 
+            if (!Env.marker(c, "node-shared.done").exists() && !stopping) {
+                Proot.runScript(c, "dedupe-node.sh") { log(it) }
+            }
             if (!Env.marker(c, "ext-cleanup.done").exists() && !stopping) {
                 Proot.runScript(c, "cleanup-ext.sh") { log(it) }
             }
