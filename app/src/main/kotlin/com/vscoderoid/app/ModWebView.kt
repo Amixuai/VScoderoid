@@ -67,7 +67,7 @@ class ModWebView(context: Context) : WebView(context) {
         KeyEvent.KEYCODE_EQUALS -> Triple("=", "Equal", 187)
         KeyEvent.KEYCODE_LEFT_BRACKET -> Triple("[", "BracketLeft", 219)
         KeyEvent.KEYCODE_RIGHT_BRACKET -> Triple("]", "BracketRight", 221)
-        KeyEvent.KEYCODE_BACKSLASH -> Triple("\", "Backslash", 220)
+        KeyEvent.KEYCODE_BACKSLASH -> Triple("\\", "Backslash", 220)
         KeyEvent.KEYCODE_SEMICOLON -> Triple(";", "Semicolon", 186)
         KeyEvent.KEYCODE_APOSTROPHE -> Triple("'", "Quote", 222)
         KeyEvent.KEYCODE_COMMA -> Triple(",", "Comma", 188)
